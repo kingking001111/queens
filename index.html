@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Queens 無限生題（LinkedIn 類似版）</title>
+  <style>
+    :root { --cell: 54px; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Arial; margin: 18px; }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    .sub { margin: 0 0 14px; font-size: 13px; line-height: 1.55; color: #222; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+    button, select {
+      padding: 8px 12px; border: 1px solid #111; background:#fff; border-radius: 10px;
+      cursor:pointer; font-weight: 650;
+    }
+    button:hover { background:#f6f6f6; }
+    .badge { display:inline-block; padding: 6px 10px; border: 1px solid #111; border-radius: 999px; }
+    .small { font-size: 13px; line-height: 1.55; color:#222; }
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .ok { color:#1b5e20; font-weight: 800; }
+    .bad { color:#b71c1c; font-weight: 800; }
+
+    .wrap { display: grid; gap: 14px; grid-template-columns: max-content 1fr; align-items: start; }
+
+    .board {
+      display:grid;
+      border: 2px solid #111;
+      width:max-content;
+      user-select:none;
+    }
+    .cell{
+      width: var(--cell); height: var(--cell);
+      display:grid; place-items:center;
+      font-size: 26px;
+      cursor:pointer;
+      position: relative;
+      border: 1px solid rgba(0,0,0,.18);
+      background: #fafafa;
+    }
+    .cell.conflict { outline: 3px solid #e53935; outline-offset: -3px; }
+    .cell .tag{
+      position:absolute; left:6px; top:6px;
+      font-size: 11px; opacity: .55;
+    }
+
+    .legend { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; max-width:520px; }
+    .chip { display:flex; gap:6px; align-items:center; border:1px solid #111; border-radius:999px; padding:4px 8px; font-size:12px; }
+    .sw { width:14px; height:14px; border-radius:4px; border:1px solid rgba(0,0,0,.25); }
+
+    .card {
+      border: 1px solid rgba(0,0,0,.25);
+      border-radius: 14px;
+      padding: 12px;
+      max-width: 560px;
+      background: #fff;
+    }
+  </style>
+</head>
+<body>
+  <h1>Queens 無限生題（LinkedIn 類似規則）</h1>
+  <p class="sub">
+    規則：每一行、每一列、每個顏色區域都要恰好 1 個 👑，且 👑 不能相鄰（含斜對角）。
+    <br/>玩法：點格子放/移動該行的 👑（每行最多 1 個），紅框代表衝突。
+  </p>
+
+  <div class="row">
+    <label class="small">尺寸：</label>
+    <select id="size">
+      <option value="6">6×6</option>
+      <option value="7">7×7</option>
+      <option value="8" selected>8×8（最像 LinkedIn）</option>
+      <option value="9">9×9</option>
+      <option value="10">10×10</option>
+    </select>
+
+    <button id="new">新題目</button>
+    <button id="clear">清空👑</button>
+    <button id="check">檢查</button>
+    <button id="solve">顯示解</button>
+  </div>
+
+  <div class="row">
+    <span class="badge">已放：<span id="count">0</span>/<span id="n">8</span></span>
+    <span class="badge">狀態：<span id="status" class="mono">-</span></span>
+    <span class="badge">Seed：<span id="seed" class="mono">-</span></span>
+  </div>
+
+  <div class="wrap">
+    <div>
+      <div id="board" class="board" aria-label="board"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+
+    <div class="card small">
+      <div class="mono">目前座標：<span id="pos"></span></div>
+      <div style="margin-top:10px;">
+        小技巧：先找「某一行只有一格不會衝突」的地方放 👑，最容易推進。<br/>
+        你也可以把這個頁面網址貼在 LinkedIn，朋友點開就能玩。
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ---------- Random ----------
+  function mulberry32(a) {
+    return function() {
+      let t = a += 0x6D2B79F5;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, lo, hi) { return lo + Math.floor(rng() * (hi - lo)); }
+  function shuffle(rng, arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = randInt(rng, 0, i + 1);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+  function isAdj(r1,c1,r2,c2){ return Math.abs(r1-r2) <= 1 && Math.abs(c1-c2) <= 1; }
+
+  // ---------- DOM ----------
+  const boardEl = document.getElementById('board');
+  const legendEl = document.getElementById('legend');
+  const sizeSel = document.getElementById('size');
+  const newBtn = document.getElementById('new');
+  const clearBtn = document.getElementById('clear');
+  const checkBtn = document.getElementById('check');
+  const solveBtn = document.getElementById('solve');
+
+  const countEl = document.getElementById('count');
+  const nEl = document.getElementById('n');
+  const statusEl = document.getElementById('status');
+  const seedEl = document.getElementById('seed');
+  const posEl = document.getElementById('pos');
+
+  // ---------- State ----------
+  let N = 8;
+  let seed = 0;
+  let rng = Math.random;
+
+  let regionGrid = [];     // [r][c] -> region id 0..N-1
+  let queens = [];         // player: [r] -> c or -1
+  let solution = [];       // generated: [r] -> c
+  let cells = [];          // [r][c] -> div
+  let regionColors = [];   // id -> color string
+
+  // ---------- Generate base solution (row unique, col unique, no adjacency) ----------
+  function genBaseSolutionOnlyNoAdj(){
+    const state = Array(N).fill(-1);
+    const usedCols = new Set();
+
+    function backtrack(row){
+      if (row === N) return true;
+      const cols = shuffle(rng, Array.from({length:N}, (_,i)=>i));
+      for (const col of cols){
+        if (usedCols.has(col)) continue;
+        let ok = true;
+        for (let r=0;r<row;r++){
+          const c = state[r];
+          if (isAdj(r,c,row,col)) { ok = false; break; }
+        }
+        if (!ok) continue;
+        state[row] = col;
+        usedCols.add(col);
+        if (backtrack(row+1)) return true;
+        usedCols.delete(col);
+        state[row] = -1;
+      }
+      return false;
+    }
+
+    for (let tries=0; tries<220; tries++){
+      usedCols.clear();
+      state.fill(-1);
+      if (backtrack(0)) return state.slice();
+    }
+    throw new Error("這個尺寸生成太刁鑽（重試失敗）。請換小一點 N 或再按一次新題目。");
+  }
+
+  // ---------- Grow connected regions from queen cells ----------
+  function buildRegionsFromSolution(sol){
+    const grid = Array.from({length:N}, ()=>Array(N).fill(-1));
+    const fronts = Array.from({length:N}, ()=>[]);
+
+    for (let r=0;r<N;r++){
+      const c = sol[r];
+      grid[r][c] = r; // region id = row index of its queen (ensures each region has exactly one queen cell)
+    }
+
+    function addNeighbors(reg, r, c){
+      const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+      for (const [dr,dc] of dirs){
+        const nr=r+dr, nc=c+dc;
+        if (nr<0||nr>=N||nc<0||nc>=N) continue;
+        if (grid[nr][nc] !== -1) continue;
+        fronts[reg].push([nr,nc]);
+      }
+    }
+
+    for (let r=0;r<N;r++) addNeighbors(r, r, sol[r]);
+
+    let remaining = N*N - N;
+    const sizes = Array(N).fill(1);
+
+    while (remaining > 0){
+      const candidates = [];
+      for (let reg=0; reg<N; reg++){
+        if (fronts[reg].length > 0) candidates.push(reg);
+      }
+      if (candidates.length === 0) return null;
+
+      candidates.sort((a,b)=>sizes[a]-sizes[b]);
+      const pickBand = Math.min(candidates.length, 3);
+      const reg = candidates[randInt(rng, 0, pickBand)];
+
+      let chosen = null;
+      for (let t=0; t<12 && fronts[reg].length; t++){
+        const idx = randInt(rng, 0, fronts[reg].length);
+        const [r,c] = fronts[reg][idx];
+        fronts[reg][idx] = fronts[reg][fronts[reg].length-1];
+        fronts[reg].pop();
+        if (grid[r][c] === -1){ chosen = [r,c]; break; }
+      }
+      if (!chosen) continue;
+
+      const [rr,cc] = chosen;
+      grid[rr][cc] = reg;
+      sizes[reg] += 1;
+      remaining -= 1;
+      addNeighbors(reg, rr, cc);
+    }
+
+    return grid;
+  }
+
+  // ---------- Build colors ----------
+  function buildColors(){
+    regionColors = Array.from({length:N}, (_,i)=> {
+      const hue = (((i * 360) / N) + (seed % 97)) % 360;
+      return `hsl(${hue} 70% 88%)`;
+    });
+  }
+
+  // ---------- Board UI ----------
+  function buildBoard(){
+    boardEl.innerHTML = '';
+    legendEl.innerHTML = '';
+
+    boardEl.style.gridTemplateColumns = `repeat(${N}, var(--cell))`;
+    boardEl.style.gridTemplateRows = `repeat(${N}, var(--cell))`;
+
+    cells = Array.from({length:N}, ()=>Array(N).fill(null));
+
+    for (let r=0;r<N;r++){
+      for (let c=0;c<N;c++){
+        const d = document.createElement('div');
+        d.className = 'cell';
+        d.dataset.r = r;
+        d.dataset.c = c;
+
+        const reg = regionGrid[r][c];
+        d.style.background = regionColors[reg];
+
+        const tag = document.createElement('div');
+        tag.className = 'tag';
+        tag.textContent = String.fromCharCode(65 + (reg % 26)); // A,B,C...
+        d.appendChild(tag);
+
+        d.addEventListener('click', () => toggleQueen(r,c));
+        boardEl.appendChild(d);
+        cells[r][c] = d;
+      }
+    }
+
+    for (let reg=0; reg<N; reg++){
+      const chip = document.createElement('div');
+      chip.className = 'chip';
+      const sw = document.createElement('div');
+      sw.className = 'sw';
+      sw.style.background = regionColors[reg];
+      const t = document.createElement('div');
+      t.textContent = `區域 ${String.fromCharCode(65 + (reg % 26))}`;
+      chip.appendChild(sw); chip.appendChild(t);
+      legendEl.appendChild(chip);
+    }
+  }
+
+  function toggleQueen(r,c){
+    if (queens[r] === c) queens[r] = -1;
+    else queens[r] = c; // one per row
+    updateUI();
+  }
+
+  function positions(){
+    const out = [];
+    for (let r=0;r<N;r++) if (queens[r] !== -1) out.push([r, queens[r]]);
+    return out;
+  }
+
+  function computeConflicts(){
+    const pos = positions();
+    const bad = new Set();
+    const colMap = new Map();
+    const regMap = new Map();
+
+    for (const [r,c] of pos){
+      if (!colMap.has(c)) colMap.set(c, []);
+      colMap.get(c).push([r,c]);
+
+      const reg = regionGrid[r][c];
+      if (!regMap.has(reg)) regMap.set(reg, []);
+      regMap.get(reg).push([r,c]);
+    }
+
+    for (const arr of colMap.values()) if (arr.length > 1) arr.forEach(([r,c])=>bad.add(`${r},${c}`));
+    for (const arr of regMap.values()) if (arr.length > 1) arr.forEach(([r,c])=>bad.add(`${r},${c}`));
+
+    for (let i=0;i<pos.length;i++){
+      for (let j=i+1;j<pos.length;j++){
+        const [r1,c1]=pos[i], [r2,c2]=pos[j];
+        if (isAdj(r1,c1,r2,c2)){
+          bad.add(`${r1},${c1}`);
+          bad.add(`${r2},${c2}`);
+        }
+      }
+    }
+    return bad;
+  }
+
+  function updateUI(){
+    for (let r=0;r<N;r++){
+      for (let c=0;c<N;c++){
+        const d = cells[r][c];
+        d.classList.remove('conflict');
+        d.childNodes.forEach(node => {
+          if (node.nodeType === Node.TEXT_NODE) d.removeChild(node);
+        });
+      }
+    }
+    for (let r=0;r<N;r++){
+      const c = queens[r];
+      if (c !== -1) cells[r][c].appendChild(document.createTextNode('👑'));
+    }
+
+    const cnt = positions().length;
+    countEl.textContent = String(cnt);
+
+    const bad = computeConflicts();
+    bad.forEach(k=>{
+      const [r,c]=k.split(',').map(Number);
+      cells[r][c].classList.add('conflict');
+    });
+
+    const list = positions().map(([r,c])=>{
+      const col = String.fromCharCode('A'.charCodeAt(0)+c);
+      return `${col}${r+1}`;
+    }).join(', ');
+    posEl.textContent = list;
+
+    if (cnt === 0) statusEl.textContent = '-';
+    else if (bad.size > 0) statusEl.innerHTML = `<span class="bad">有衝突</span>`;
+    else if (cnt === N) statusEl.innerHTML = `<span class="ok">OK（暫無衝突）</span>`;
+    else statusEl.innerHTML = `<span class="ok">OK（暫無衝突）</span>`;
+  }
+
+  // ---------- Controls ----------
+  function clearQueens(){
+    queens = Array(N).fill(-1);
+    updateUI();
+    statusEl.textContent = '-';
+  }
+
+  function checkWin(){
+    const cnt = positions().length;
+    const bad = computeConflicts();
+    if (cnt !== N){
+      statusEl.innerHTML = `<span class="bad">還沒放滿（${cnt}/${N}）</span>`;
+      return;
+    }
+    if (bad.size > 0){
+      statusEl.innerHTML = `<span class="bad">有衝突，紅框處要調整</span>`;
+      return;
+    }
+    statusEl.innerHTML = `<span class="ok">恭喜完成！</span>`;
+  }
+
+  function showSolution(){
+    queens = solution.slice();
+    updateUI();
+    statusEl.innerHTML = `<span class="ok">已顯示解</span>`;
+  }
+
+  function genPuzzle(){
+    seed = (Date.now() ^ (Math.random()*1e9)) >>> 0;
+    rng = mulberry32(seed);
+    seedEl.textContent = String(seed);
+
+    N = parseInt(sizeSel.value, 10);
+    nEl.textContent = String(N);
+    queens = Array(N).fill(-1);
+
+    for (let attempt=0; attempt<120; attempt++){
+      const sol = genBaseSolutionOnlyNoAdj();
+      const reg = buildRegionsFromSolution(sol);
+      if (!reg) continue;
+
+      solution = sol;
+      regionGrid = reg;
+      buildColors();
+      buildBoard();
+      updateUI();
+      statusEl.textContent = '-';
+      return;
+    }
+    throw new Error("生成失敗：請再按一次「新題目」或改變尺寸。");
+  }
+
+  // ---------- Events ----------
+  newBtn.addEventListener('click', () => { try { genPuzzle(); } catch(e){ alert(e.message || String(e)); } });
+  clearBtn.addEventListener('click', clearQueens);
+  checkBtn.addEventListener('click', checkWin);
+  solveBtn.addEventListener('click', showSolution);
+  sizeSel.addEventListener('change', () => { try { genPuzzle(); } catch(e){ alert(e.message || String(e)); } });
+
+  // Initial
+  genPuzzle();
+})();
+</script>
+</body>
+</html>
